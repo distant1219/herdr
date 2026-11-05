@@ -113,6 +113,9 @@ impl ClientShellConfig {
     pub(crate) fn from_config(config: &Config) -> Self {
         let theme_runtime = crate::app::client_theme_runtime_from_config(config);
         Self {
+            sidebar_image_icons: config.kitty_graphics_enabled()
+                && std::env::var("TERM_PROGRAM").is_ok_and(|term| term == "ghostty")
+                && std::env::var_os("TMUX").is_none(),
             sidebar_width: config.ui.sidebar_width,
             sidebar_min_width: config.ui.sidebar_min_width,
             sidebar_max_width: config.ui.sidebar_max_width,

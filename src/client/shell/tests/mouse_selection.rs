@@ -1,6 +1,91 @@
 use super::*;
 
 #[test]
+fn ctrl_click_file_links_stay_local_and_preserve_plugin_priority() {
+    let path = std::env::current_dir()
+        .unwrap()
+        .join("中文 a;$(touch never).html");
+    let uri_path = path
+        .to_str()
+        .unwrap()
+        .replace('\\', "/")
+        .replace(' ', "%20");
+    let uri = format!("file:///{}", uri_path.trim_start_matches('/'));
+    for (modifiers, reveal) in [
+        (KeyModifiers::CONTROL, false),
+        (KeyModifiers::CONTROL | KeyModifiers::SHIFT, true),
+    ] {
+        for source in [
+            ClientShellKeybindingSource::Local,
+            ClientShellKeybindingSource::RemoteLocal,
+            ClientShellKeybindingSource::Endpoint,
+        ] {
+            for handled in [false, true] {
+                let mut state =
+                    ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+                state.config.keybinding_source = source;
+                state.set_snapshot(Box::new(snapshot()));
+                state.set_pane_surface(surface());
+                state.compose(106, 20).unwrap();
+                let pane = &state.hits.panes[0];
+                let down = MouseEvent {
+                    kind: MouseEventKind::Down(MouseButton::Left),
+                    column: pane.inner_rect.x + 1,
+                    row: pane.inner_rect.y,
+                    modifiers,
+                };
+                let click = state.handle_raw_events(vec![RawInputEvent::Mouse(down)]);
+                let [ClientShellAction::Endpoint { request, .. }] = &click.actions[..] else {
+                    panic!("activation request");
+                };
+                if reveal {
+                    // The click mode belongs to the original press even if Shift
+                    // is released before the asynchronous endpoint reply arrives.
+                    state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
+                        kind: MouseEventKind::Up(MouseButton::Left),
+                        modifiers: KeyModifiers::CONTROL,
+                        ..down
+                    })]);
+                }
+                let (_, actions) = state.handle_endpoint_result(
+                    "boot-1",
+                    &request.id,
+                    Ok(crate::api::schema::ResponseResult::PaneLinkActivated {
+                        url: Some(uri.clone()),
+                        handled,
+                    }),
+                );
+                if handled {
+                    assert!(actions.is_empty(), "plugins own claimed links");
+                    assert!(state.endpoint_error.is_none());
+                } else if source == ClientShellKeybindingSource::Local {
+                    assert!(
+                        matches!(&actions[..], [ClientShellAction::OpenLocalPath { path: actual, reveal: actual_reveal }]
+                        if actual == &path && *actual_reveal == reveal)
+                    );
+                } else {
+                    assert!(
+                        actions.is_empty(),
+                        "remote files must never open on the client"
+                    );
+                    assert_eq!(
+                        state.endpoint_error.as_deref(),
+                        Some("Remote file links cannot be opened on this machine")
+                    );
+                }
+                assert_eq!(state.url_click_consumes_until_up, !reveal);
+                state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
+                    kind: MouseEventKind::Up(MouseButton::Left),
+                    modifiers: KeyModifiers::CONTROL,
+                    ..down
+                })]);
+                assert!(!state.url_click_consumes_until_up);
+            }
+        }
+    }
+}
+
+#[test]
 fn selection_repaint_cadence_keeps_one_deadline_and_flushes_when_input_stops() {
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
     let now = std::time::Instant::now();
@@ -132,7 +217,7 @@ fn ctrl_click_routes_link_activation_through_endpoint_then_client_host() {
     };
     for url in [
         "https://example.test",
-        "file:///C:/Code/note.md",
+        "file://remote-host/Code/note.md",
         "obsidian://open?vault=meta",
     ] {
         assert!(

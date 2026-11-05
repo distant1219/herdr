@@ -15,8 +15,10 @@ use std::{
 
 mod clipboard_image;
 mod config_backup;
+mod host_metrics;
 mod notifications;
 mod power;
+pub(crate) use host_metrics::read_host_counters;
 pub(crate) use notifications::{
     foreground_desktop_notification_host, maybe_activate_desktop_notification,
     show_actionable_desktop_notification, show_desktop_notification,
@@ -2955,6 +2957,17 @@ pub fn open_url(url: &str) -> std::io::Result<Option<std::process::Child>> {
             result as isize
         )))
     }
+}
+
+pub fn reveal_path(path: &std::path::Path) -> std::io::Result<Option<std::process::Child>> {
+    std::process::Command::new("explorer.exe")
+        .arg("/select,")
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(Some)
 }
 
 pub fn read_clipboard_image() -> Option<ClipboardImage> {

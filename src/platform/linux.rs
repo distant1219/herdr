@@ -12,6 +12,8 @@ pub(super) const REMOTE_BRIDGE_CLOCK: libc::clockid_t = libc::CLOCK_BOOTTIME;
 use super::{ClipboardCommand, ClipboardImage, ForegroundJob, ForegroundProcess, Signal};
 
 mod clipboard;
+mod host_metrics;
+pub(crate) use host_metrics::read_host_counters;
 
 pub(crate) use super::unix_common::{
     configure_status_command, create_remote_private_dir, create_remote_ssh_config_dir,
@@ -879,6 +881,17 @@ pub fn clipboard_text_matches(_bytes: &[u8]) -> Option<bool> {
 pub fn open_url(url: &str) -> std::io::Result<Option<std::process::Child>> {
     Command::new("xdg-open")
         .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(Some)
+}
+
+pub fn reveal_path(path: &std::path::Path) -> std::io::Result<Option<std::process::Child>> {
+    // xdg-open has no portable select-item mode; open the containing folder.
+    Command::new("xdg-open")
+        .arg(path.parent().unwrap_or(path))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

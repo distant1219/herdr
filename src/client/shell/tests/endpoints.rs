@@ -523,10 +523,21 @@ fn state_with_scrollable_agents() -> (ClientShellState, ClientEndpointId) {
         state.set_endpoint_snapshot(&endpoint_id, projection);
     }
     state.compose(100, 28).unwrap();
-    state.agent_scroll = 6;
+    state.workspace_scroll = 6;
     state.compose(100, 28).unwrap();
-    assert_eq!(state.agent_scroll, 6);
+    assert_eq!(state.workspace_scroll, 6);
     (state, remote)
+}
+
+#[test]
+fn switching_machines_preserves_workspace_tree_scroll() {
+    let (mut state, remote) = state_with_scrollable_agents();
+    let before = state.hits.endpoint_agents.clone();
+    let scroll = state.workspace_scroll;
+    assert!(state.activate_endpoint_projection(&remote));
+    state.compose(100, 28).expect("switched tree");
+    assert_eq!(state.workspace_scroll, scroll);
+    assert_eq!(state.hits.endpoint_agents, before);
 }
 
 /// Checks that the visible toggle wins overlapping scrollbar clicks and can reopen
@@ -539,10 +550,10 @@ fn sidebar_toggle_remains_clickable_with_overflowing_agents() {
             if !saved_machine {
                 state.set_endpoint_catalog(&[]);
             }
-            state.agent_scroll = if scroll_to_bottom { usize::MAX } else { 0 };
-            let frame = state.compose(100, 28).expect("overflowing agent panel");
-            assert!(!state.hits.agent_scrollbar.is_empty());
-            let scroll = state.agent_scroll;
+            state.workspace_scroll = if scroll_to_bottom { usize::MAX } else { 0 };
+            let frame = state.compose(100, 16).expect("overflowing agent panel");
+            assert!(!state.hits.workspace_scrollbar.is_empty());
+            let scroll = state.workspace_scroll;
 
             let toggle = state.hits.sidebar_toggle;
             let buffer = frame.to_ratatui_buffer().expect("sidebar buffer");
@@ -559,10 +570,10 @@ fn sidebar_toggle_remains_clickable_with_overflowing_agents() {
             );
             assert!(state.sidebar_collapsed_manual);
             assert!(outcome.repaint && outcome.resize);
-            assert_eq!(state.agent_scroll, scroll);
+            assert_eq!(state.workspace_scroll, scroll);
             assert!(state.chrome_drag.is_none());
 
-            state.compose(100, 28).expect("collapsed sidebar");
+            state.compose(100, 16).expect("collapsed sidebar");
             let toggle = state.hits.sidebar_toggle;
             let outcome = state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
                 kind: MouseEventKind::Down(MouseButton::Left),
@@ -592,10 +603,10 @@ fn agent_navigation_reveals_offscreen_targets() {
             KeybindAction::PreviousAgent => (remote, "pane_8"),
             _ => (ClientEndpointId::Local, "pane_1"),
         };
-        state.agent_scroll = if action == KeybindAction::PreviousAgent {
+        state.workspace_scroll = if action == KeybindAction::PreviousAgent {
             0
         } else {
-            state.hits.agent_max_scroll
+            state.hits.workspace_max_scroll
         };
         state.compose(100, 28).unwrap();
         assert!(!state
@@ -728,6 +739,10 @@ fn agent_navigation_keeps_scroll_when_target_is_visible() {
 #[test]
 fn switching_machines_preserves_aggregate_agent_scroll_and_visible_rows() {
     let (mut state, remote) = state_with_scrollable_agents();
+    // This contract covers the independent flat agent panel.
+    state.config.agent_panel_sort = crate::config::AgentPanelSortConfig::Priority;
+    state.agent_scroll = 6;
+    state.compose(100, 28).unwrap();
     for endpoint_id in [remote.clone(), ClientEndpointId::Local, remote] {
         let visible = state.hits.endpoint_agents.clone();
         let (rect, _, pane_id) = visible
@@ -975,6 +990,8 @@ fn machine_navigation_does_not_require_a_local_snapshot_or_surface() {
 #[test]
 fn sidebar_renders_local_and_saved_ssh_endpoints_with_status() {
     let (mut state, _) = state_with_remote();
+    // Leave room for the folder icon, full workspace label, and branch.
+    state.sidebar_width = 34;
     let frame = state.compose(100, 28).expect("combined endpoint frame");
     let text = frame
         .cells
@@ -1216,7 +1233,7 @@ fn expanded_machine_sidebar_reveals_newly_focused_workspace() {
     let (mut state, remote_id) = state_with_remote();
     let mut initial = snapshot();
     let template = initial.workspaces[0].clone();
-    initial.workspaces = (1..=12)
+    initial.workspaces = (1..=24)
         .map(|number| ClientShellWorkspace {
             workspace_id: format!("ws_{number}"),
             number,
@@ -1229,8 +1246,8 @@ fn expanded_machine_sidebar_reveals_newly_focused_workspace() {
     let mut remote = initial.clone();
     remote.boot_id = "remote-boot".into();
     remote.workspaces.push(ClientShellWorkspace {
-        workspace_id: "ws_13".into(),
-        number: 13,
+        workspace_id: "ws_25".into(),
+        number: 25,
         focused: false,
         ..template.clone()
     });
@@ -1242,14 +1259,14 @@ fn expanded_machine_sidebar_reveals_newly_focused_workspace() {
     let mut update = state.snapshot.as_deref().expect("snapshot").clone();
     update.revision = 2;
     update.workspaces.push(ClientShellWorkspace {
-        workspace_id: "ws_13".into(),
-        number: 13,
+        workspace_id: "ws_25".into(),
+        number: 25,
         label: "new-space".into(),
         ..template
     });
-    update.focused_workspace_id = Some("ws_13".into());
+    update.focused_workspace_id = Some("ws_25".into());
     for workspace in &mut update.workspaces {
-        workspace.focused = workspace.workspace_id == "ws_13";
+        workspace.focused = workspace.workspace_id == "ws_25";
     }
     state.set_snapshot(Box::new(update));
     let mut updated_surface = surface();
@@ -1262,7 +1279,7 @@ fn expanded_machine_sidebar_reveals_newly_focused_workspace() {
         .hits
         .workspaces
         .iter()
-        .any(|hit| { hit.endpoint_id == ClientEndpointId::Local && hit.workspace_id == "ws_13" }));
+        .any(|hit| { hit.endpoint_id == ClientEndpointId::Local && hit.workspace_id == "ws_25" }));
 
     state.workspace_scroll = 0;
     state.compose(106, 20).expect("manual scroll");
@@ -1271,7 +1288,7 @@ fn expanded_machine_sidebar_reveals_newly_focused_workspace() {
         .hits
         .workspaces
         .iter()
-        .any(|hit| { hit.endpoint_id == ClientEndpointId::Local && hit.workspace_id == "ws_13" }));
+        .any(|hit| { hit.endpoint_id == ClientEndpointId::Local && hit.workspace_id == "ws_25" }));
     let unchanged = state.snapshot.as_deref().expect("snapshot").clone();
     state.set_snapshot(Box::new(unchanged));
     state

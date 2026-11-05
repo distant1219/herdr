@@ -63,6 +63,12 @@ pub(crate) struct Occlusion {
 }
 
 impl Occlusion {
+    pub(crate) fn intersects(&self, rect: Rect) -> bool {
+        self.regions
+            .iter()
+            .any(|region| !region.intersection(rect).is_empty())
+    }
+
     pub(crate) fn cover(&mut self, rect: Rect) {
         if !rect.is_empty() {
             self.regions.push(rect);

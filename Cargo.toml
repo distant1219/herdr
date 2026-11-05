@@ -12,6 +12,7 @@ categories = ["command-line-utilities"]
 include = [
     "src/**/*",
     "assets/sounds/*",
+    "assets/sidebar/*",
     "docs/next/api/herdr-api.schema.json",
     "skills/herdr/SKILL.md",
     "distribution/install.ps1",
@@ -74,6 +75,8 @@ windows = { version = "0.62.2", features = ["Data_Xml_Dom", "UI_Notifications", 
 windows-sys = { version = "0.61.2", features = [
     "Wdk_System_Threading",
     "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
     "Win32_Globalization",
     "Win32_Graphics_Gdi",
     "Win32_Security",

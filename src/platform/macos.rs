@@ -24,7 +24,9 @@ pub(crate) use super::unix_common::{
 };
 
 mod bootstrap;
+mod host_metrics;
 pub(crate) use bootstrap::{configure_server_daemon_context, prepare_server_process};
+pub(crate) use host_metrics::read_host_counters;
 
 mod shutdown;
 pub(crate) use shutdown::monitor_host_shutdown;
@@ -693,6 +695,17 @@ pub fn clipboard_text_matches(_bytes: &[u8]) -> Option<bool> {
 pub fn open_url(url: &str) -> std::io::Result<Option<std::process::Child>> {
     Command::new("open")
         .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(Some)
+}
+
+pub fn reveal_path(path: &Path) -> std::io::Result<Option<std::process::Child>> {
+    Command::new("open")
+        .arg("-R")
+        .arg(path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

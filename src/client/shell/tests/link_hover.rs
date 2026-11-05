@@ -19,6 +19,74 @@ fn hover_mouse(state: &ClientShellState, col: u16, row: u16) -> MouseEvent {
     }
 }
 
+#[test]
+fn ctrl_hover_relative_hyperlink_underlines_without_opening() {
+    let mut state = hover_state();
+    let mut next = surface();
+    next.surface_revision += 1;
+    next.frame
+        .hyperlinks
+        .push("temp/project-queue-20261030/dispatch.html".into());
+    next.frame.cells[1].hyperlink = Some(0);
+    next.frame.cells[2].hyperlink = Some(0);
+    state.set_pane_surface(next);
+    let mouse = hover_mouse(&state, 1, 0);
+    let outcome = state.handle_raw_events(vec![RawInputEvent::Mouse(mouse)]);
+    assert!(outcome.actions.is_empty(), "hover must not open the file");
+    assert!(outcome.repaint);
+    let regions = &state.link_hover.as_ref().unwrap().regions;
+    assert_eq!(regions.len(), 1);
+    assert_eq!((regions[0].start_col, regions[0].end_col), (1, 2));
+}
+
+#[test]
+fn ctrl_hover_local_file_link_underlines_without_opening() {
+    let mut state = hover_state();
+    let mut next = surface();
+    next.surface_revision += 1;
+    let path = std::env::current_dir().unwrap().join("preview.html");
+    let path = path.to_str().unwrap().replace('\\', "/");
+    next.frame
+        .hyperlinks
+        .push(format!("file:///{}", path.trim_start_matches('/')));
+    next.frame.cells[1].hyperlink = Some(0);
+    next.frame.cells[2].hyperlink = Some(0);
+    state.set_pane_surface(next);
+    let mouse = hover_mouse(&state, 1, 0);
+    let outcome = state.handle_raw_events(vec![RawInputEvent::Mouse(mouse)]);
+    assert!(
+        outcome.actions.is_empty(),
+        "hover must have no external effects"
+    );
+    assert!(outcome.repaint, "a local file link must be highlighted");
+    let regions = &state.link_hover.as_ref().unwrap().regions;
+    assert_eq!(regions.len(), 1);
+    assert_eq!((regions[0].start_col, regions[0].end_col), (1, 2));
+}
+
+#[test]
+fn ctrl_hover_remote_file_links_are_not_local_links() {
+    for source in [
+        ClientShellKeybindingSource::RemoteLocal,
+        ClientShellKeybindingSource::Endpoint,
+    ] {
+        let mut state = hover_state();
+        state.config.keybinding_source = source;
+        let mut next = surface();
+        next.surface_revision += 1;
+        let path = std::env::current_dir().unwrap().join("preview.html");
+        next.frame
+            .hyperlinks
+            .push(path.to_string_lossy().into_owned());
+        next.frame.cells[1].hyperlink = Some(0);
+        state.set_pane_surface(next);
+        let mouse = hover_mouse(&state, 1, 0);
+        let outcome = state.handle_raw_events(vec![RawInputEvent::Mouse(mouse)]);
+        assert!(outcome.actions.is_empty());
+        assert!(state.link_hover.as_ref().unwrap().regions.is_empty());
+    }
+}
+
 fn hover_request(outcome: &ClientShellInput) -> String {
     let [ClientShellAction::Endpoint { request, .. }] = &outcome.actions[..] else {
         panic!("expected one side-effect-free link resolution");

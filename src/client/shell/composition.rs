@@ -55,6 +55,7 @@ impl ClientShellState {
                     == Some(ClientEndpointStatus::Online)
         });
         let mut render_state = render::ShellRenderState {
+            host_metrics: self.host_metrics.as_ref(),
             machine_diagnostics: &self.machine_diagnostics,
             endpoints: &self.endpoints,
             active_endpoint_id: &self.active_endpoint_id,
@@ -78,7 +79,18 @@ impl ClientShellState {
             dragged_workspace_id: None,
             workspace_drop_indicator_row: None,
         };
-        if let Some(snapshot) = local_snapshot {
+        if let Some(snapshot) = self.snapshot.as_deref().filter(|snapshot| {
+            super::workspace_tree::enabled(snapshot, &self.config) && !self.sidebar_collapsed
+        }) {
+            super::workspace_tree::render(
+                &mut buffer,
+                sidebar,
+                snapshot,
+                &self.config,
+                &mut render_state,
+                &mut self.hits,
+            );
+        } else if let Some(snapshot) = local_snapshot {
             render::render_sidebar(
                 &mut buffer,
                 sidebar,
@@ -171,7 +183,19 @@ impl ClientShellState {
                     && self.navigation_target_valid(&pending.target)
             });
         if self.snapshot.is_none() || self.pane_surface.is_none() {
-            return Some(self.compose_unavailable(cols, rows).into());
+            let frame = self.compose_unavailable(cols, rows);
+            let mut occlusion = crate::kitty_graphics::surface::Occlusion::default();
+            occlusion.cover(self.hits.notification_toast);
+            let (graphics, sidebar_icon_uploads) = sidebar_icons::encode(
+                &self.hits.sidebar_icons,
+                self.sidebar_icons_delivered,
+                &occlusion,
+            );
+            return Some(crate::client::frame_output::ComposedFrame {
+                frame,
+                graphics,
+                sidebar_icon_uploads,
+            });
         }
         let snapshot = self.snapshot.as_deref()?;
         // Do not compose a retained surface while waiting for its matching snapshot or
@@ -186,8 +210,10 @@ impl ClientShellState {
             return None;
         }
         let layout = self.layout(cols, rows);
-        if self.last_tab_bar_width != Some(layout.tab_bar.width) {
-            self.last_tab_bar_width = Some(layout.tab_bar.width);
+        let tab_bar_width =
+            render::tab_bar_content_width(snapshot, layout.tab_bar, self.host_metrics.as_ref());
+        if self.last_tab_bar_width != Some(tab_bar_width) {
+            self.last_tab_bar_width = Some(tab_bar_width);
             self.reveal_focused_tab = true;
         }
         let tab_drag_insert_index = match &self.chrome_drag {
@@ -211,6 +237,7 @@ impl ClientShellState {
             snapshot,
             &self.config,
             render::ShellRenderState {
+                host_metrics: self.host_metrics.as_ref(),
                 machine_diagnostics: &self.machine_diagnostics,
                 endpoints: &self.endpoints,
                 active_endpoint_id: &self.active_endpoint_id,
@@ -720,8 +747,18 @@ impl ClientShellState {
             self.hits.pane_splits.clear();
             self.hits.popup = None;
         }
-        let graphics = self.compose_graphics(layout, &occlusion);
-        Some(crate::client::frame_output::ComposedFrame { frame, graphics })
+        let mut graphics = self.compose_graphics(layout, &occlusion);
+        let (icons, sidebar_icon_uploads) = sidebar_icons::encode(
+            &self.hits.sidebar_icons,
+            self.sidebar_icons_delivered,
+            &occlusion,
+        );
+        graphics.extend(icons);
+        Some(crate::client::frame_output::ComposedFrame {
+            frame,
+            graphics,
+            sidebar_icon_uploads,
+        })
     }
 }
 

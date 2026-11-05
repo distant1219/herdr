@@ -217,7 +217,16 @@ impl ClientShellState {
         let pending_agent_reveal = self
             .pending_agent_reveal
             .take_if(|(target_endpoint, _)| target_endpoint == endpoint_id);
-        let agent_body_height = self.hits.agent_body.height;
+        let agent_body_height = if self
+            .snapshot
+            .as_deref()
+            .is_some_and(|snapshot| super::workspace_tree::enabled(snapshot, &self.config))
+            && !self.sidebar_collapsed
+        {
+            self.hits.workspace_body.height
+        } else {
+            self.hits.agent_body.height
+        };
         let Some(endpoint) = self
             .endpoints
             .iter()
@@ -234,6 +243,14 @@ impl ClientShellState {
         let generation = endpoint.snapshot_generation;
         let switching_endpoint = endpoint_id != &self.active_endpoint_id;
         let agent_scroll = self.agent_scroll;
+        let tree_scroll = self
+            .snapshot
+            .as_deref()
+            .filter(|current| {
+                super::workspace_tree::enabled(current, &self.config)
+                    && super::workspace_tree::enabled(&snapshot, &self.config)
+            })
+            .map(|_| self.workspace_scroll);
         if switching_endpoint {
             self.active_endpoint_id = endpoint_id.clone();
             self.pane_surface = None;
@@ -243,6 +260,10 @@ impl ClientShellState {
         if switching_endpoint {
             // The aggregate agent list belongs to the client, not one endpoint.
             self.agent_scroll = agent_scroll;
+            if let Some(scroll) = tree_scroll {
+                self.workspace_scroll = scroll;
+                self.reveal_focused_workspace = false;
+            }
         }
         if let Some((_, pane_id)) = pending_agent_reveal {
             self.reveal_endpoint_agent(endpoint_id, &pane_id, agent_body_height);

@@ -13,6 +13,7 @@ pub(crate) enum ClientShellKeybindingSource {
 }
 
 pub(crate) struct ClientShellConfig {
+    pub(super) sidebar_image_icons: bool,
     pub(super) sidebar_width: u16,
     pub(super) sidebar_min_width: u16,
     pub(super) sidebar_max_width: u16,
@@ -83,8 +84,10 @@ pub(super) enum ClientMobileTarget {
 
 #[derive(Default)]
 pub(super) struct ShellHitMap {
+    pub(super) sidebar_icons: Vec<(Rect, super::sidebar_icons::Icon)>,
     pub(super) machines: Vec<MachineHit>,
     pub(super) workspaces: Vec<WorkspaceHit>,
+    pub(super) workspace_tree_toggles: Vec<(Rect, ClientEndpointId, String)>,
     pub(super) workspace_body: Rect,
     pub(super) workspace_scrollbar: Rect,
     pub(super) workspace_scroll_metrics: Option<crate::pane::ScrollMetrics>,
@@ -248,6 +251,10 @@ pub(crate) enum ClientShellAction {
     },
     ClipboardWrite(Vec<u8>),
     OpenSafeWebUrl(String),
+    OpenLocalPath {
+        path: std::path::PathBuf,
+        reveal: bool,
+    },
     ActivateEndpoint {
         endpoint_id: ClientEndpointId,
         target: Option<ClientEndpointFocusTarget>,
@@ -866,6 +873,7 @@ pub(crate) struct ClientShellState {
     /// A future projection surface waits here until its matching snapshot arrives. The visible
     /// pane surface always remains an exact snapshot pair.
     pub(super) pending_pane_surface: Option<PaneSurfaceFrame>,
+    pub(super) sidebar_icons_delivered: u8,
     pub(super) graphics: crate::kitty_graphics::surface::ClientState,
     pub(super) graphics_cell_size: crate::kitty_graphics::HostCellSize,
     pub(super) popup_terminal_id: Option<String>,
@@ -907,6 +915,7 @@ pub(crate) struct ClientShellState {
     pub(super) previous_pane_id: Option<String>,
     pub(super) pane_mouse_gesture: Option<ClientPaneMouseGesture>,
     pub(super) link_hover: Option<super::link_hover::LinkHover>,
+    pub(super) host_metrics: Option<crate::client::host_metrics::HostMetricsLabel>,
     pub(super) url_click_consumes_until_up: bool,
     /// The host terminal reports key releases (Kitty event types), so text
     /// presses can be tracked until their release arrives.
@@ -993,6 +1002,27 @@ pub(super) struct WorkspaceEntry {
 }
 
 impl ClientShellState {
+    pub(in crate::client) fn set_host_metrics(
+        &mut self,
+        metrics: crate::client::host_metrics::HostMetrics,
+    ) -> bool {
+        let label = metrics.label();
+        if self.host_metrics.as_ref() == Some(&label) {
+            return false;
+        }
+        self.host_metrics = Some(label);
+        true
+    }
+
+    pub(in crate::client) fn host_metrics_visible(&self, cols: u16, rows: u16) -> bool {
+        self.snapshot
+            .as_ref()
+            .zip(self.host_metrics.as_ref())
+            .is_some_and(|(snapshot, metrics)| {
+                render::host_metrics_visible(snapshot, self.layout(cols, rows).tab_bar, metrics)
+            })
+    }
+
     pub(crate) fn new(mut config: ClientShellConfig) -> Self {
         let preferences = config.preferences.clone();
         let local_config_diagnostic = config.startup_config_diagnostic.take();
@@ -1037,6 +1067,7 @@ impl ClientShellState {
             pane_surface_generation: None,
             pane_surface: None,
             pending_pane_surface: None,
+            sidebar_icons_delivered: 0,
             graphics: crate::kitty_graphics::surface::ClientState::new(),
             graphics_cell_size: crate::kitty_graphics::HostCellSize {
                 width_px: 1,
@@ -1081,6 +1112,7 @@ impl ClientShellState {
             previous_pane_id: None,
             pane_mouse_gesture: None,
             link_hover: None,
+            host_metrics: None,
             url_click_consumes_until_up: false,
             host_reports_key_releases: false,
             host_erase_is_ctrl_h: false,
@@ -1427,6 +1459,11 @@ impl ClientShellState {
             .as_deref()
             .and_then(|current| current.focused_workspace_id.as_deref())
             != snapshot.focused_workspace_id.as_deref()
+            || self
+                .snapshot
+                .as_deref()
+                .and_then(|current| current.focused_pane_id.as_deref())
+                != snapshot.focused_pane_id.as_deref()
         {
             self.reveal_focused_workspace = true;
         }
@@ -1855,7 +1892,7 @@ impl ClientShellState {
     ///
     /// Every assignment must go through this setter so a repeated identical
     /// message gets a fresh deadline instead of inheriting the previous one.
-    pub(super) fn set_endpoint_error(&mut self, message: impl Into<String>) {
+    pub(crate) fn set_endpoint_error(&mut self, message: impl Into<String>) {
         self.endpoint_error = Some(message.into());
         self.endpoint_error_deadline = Some(
             std::time::Instant::now() + std::time::Duration::from_secs(ENDPOINT_ERROR_TIMEOUT_SECS),

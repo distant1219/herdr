@@ -94,6 +94,21 @@ impl ClientShellState {
         pane_id: &str,
         body_height: u16,
     ) {
+        if self
+            .snapshot
+            .as_deref()
+            .is_some_and(|snapshot| super::workspace_tree::enabled(snapshot, &self.config))
+            && !self.sidebar_collapsed
+        {
+            self.reveal_tree_agent(endpoint_id, pane_id, body_height);
+            return;
+        }
+        let body_height = if body_height == 0 && !self.hits.workspace_tree_toggles.is_empty() {
+            // Switching from a tree to a filtered flat panel has no previous agent viewport.
+            1
+        } else {
+            body_height
+        };
         if body_height == 0 {
             return;
         }

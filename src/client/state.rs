@@ -564,6 +564,7 @@ impl ClientState {
         let frame_output::ComposedFrame {
             frame: mut frame_data,
             graphics,
+            sidebar_icon_uploads,
         } = frame_data.into();
         // With capture enabled, host OSC 8 can intercept Ctrl-click before plugins.
         // Keep semantic links internally and restore native links when capture is off.
@@ -585,6 +586,11 @@ impl ClientState {
             tracing::warn!(%error, "failed to present client frame");
             self.repaint_pending = true;
             return false;
+        }
+        if self.kitty_graphics_enabled {
+            if let Some(shell) = self.shell.as_mut() {
+                shell.commit_sidebar_icons(sidebar_icon_uploads);
+            }
         }
         self.blit_encoder.commit(frame_data, encoded);
         self.repaint_pending = false;

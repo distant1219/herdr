@@ -31,6 +31,12 @@ pub(super) struct LinkHover {
 }
 
 impl ClientShellState {
+    pub(super) fn local_file_links_allowed(&self) -> bool {
+        // Legacy remote bridge clients also project their endpoint as Local.
+        self.active_endpoint_id.is_local()
+            && self.config.keybinding_source == ClientShellKeybindingSource::Local
+    }
+
     pub(super) fn clear_link_hover(&mut self) -> bool {
         self.link_hover
             .take()
@@ -257,7 +263,9 @@ impl ClientShellState {
         };
         let hyperlink = hyperlink_at(target.col, target.row)?;
         let uri = surface.frame.hyperlinks.get(hyperlink as usize)?;
-        if crate::app::actions::safe_web_url(uri).is_none() {
+        if crate::app::actions::safe_web_url(uri).is_none()
+            && !(self.local_file_links_allowed() && crate::local_links::path_target(uri).is_some())
+        {
             return Some(Vec::new());
         }
         let width = usize::from(rect.width);

@@ -60,6 +60,36 @@ pub(super) fn dispatch_client_shell_actions(
                 }
             }
             shell::ClientShellAction::ReplayMouse(events) => replay_mouse.extend(events),
+            shell::ClientShellAction::OpenLocalPath { path, reveal } => {
+                if !endpoints.active_id().is_local() || is_remote_client_process() {
+                    continue;
+                }
+                let result = std::fs::metadata(&path).and_then(|metadata| {
+                    if !metadata.is_file() && !metadata.is_dir() {
+                        return Err(std::io::Error::other("target is not a file or directory"));
+                    }
+                    if reveal {
+                        return crate::platform::reveal_path(&path);
+                    }
+                    let Some(path) = path.to_str() else {
+                        return Err(std::io::Error::other("invalid file path"));
+                    };
+                    crate::platform::open_url(path)
+                });
+                match result {
+                    Ok(Some(child)) => detached_process_children.push(child),
+                    Ok(None) => {}
+                    Err(error) => {
+                        if let Some(shell) = shell.as_deref_mut() {
+                            shell.set_endpoint_error(format!(
+                                "Cannot open {}: {error}",
+                                path.display()
+                            ));
+                            repaint = true;
+                        }
+                    }
+                }
+            }
             shell::ClientShellAction::Keybind(action) => {
                 debug!(
                     ?action,

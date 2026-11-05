@@ -613,6 +613,7 @@ fn windows_uses_vt_mouse_reporting() -> bool {
 }
 
 pub(super) fn set_mouse_capture(enabled: bool, sgr_pixels: bool) -> io::Result<()> {
+    crate::terminal_modes::set_host_shift_capture(&mut io::stdout(), enabled)?;
     #[cfg(windows)]
     if windows_uses_vt_mouse_reporting() {
         if !enabled {

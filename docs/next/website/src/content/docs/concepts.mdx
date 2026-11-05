@@ -11,6 +11,12 @@ A workspace is the top-level project container. Use one workspace per repo, task
 
 A workspace owns tabs and panes. Its sidebar state rolls up from the agents inside it, so you can see which project needs attention.
 
+With the default grouped sidebar layout, workspaces form a tree. Each workspace shows its name and Git branch; its agents appear underneath with a name, status, and a second line for the session title. Click the arrow to collapse a workspace, or either line of an agent to focus its pane. Long titles are truncated to the sidebar width. Remote machines remain separate groups. Priority sorting, agent views, and explicit custom sidebar token layouts retain the separate workspace and agent panels.
+
+Tree nodes are separated by a spacer row, with visible vertical connectors continuing through the spacing until the last child. Workspace branches and agent statuses align to the right.
+
+In Ghostty, the default tree embeds original Claude and Codex image logos from Lobe Icons, with a simple folder outline for workspaces. Images are bundled locally and respect popup occlusion. Other terminals, tmux sessions, and configurations with Kitty graphics disabled retain text symbols; no icon font is required.
+
 ## Tab
 
 A tab is a layout inside a workspace. Use tabs to separate views like `agents`, `logs`, `server`, or `review`.

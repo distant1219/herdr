@@ -319,7 +319,7 @@ impl App {
         params: PaneLinkActivateParams,
     ) -> String {
         match self.read_checked_pane_link(&id, &params, "resolution", |runtime, col, row| {
-            runtime.link_regions_at(col, row, crate::app::actions::url_byte_range)
+            runtime.link_regions_at(col, row, crate::app::actions::link_byte_range)
         }) {
             Ok((_, regions)) => encode_success(id, ResponseResult::PaneLinkResolved { regions }),
             Err(error) => error,
@@ -349,6 +349,40 @@ impl App {
                 }
             },
             None => false,
+        };
+        // Plugins receive the original link. Resolve an unclaimed relative file
+        // against its source pane, never the server or client process cwd.
+        let url = if !handled {
+            match url.as_deref().and_then(crate::local_links::relative_path) {
+                Some(relative) => {
+                    let cwd = self
+                        .parse_pane_id(&params.pane_id)
+                        .and_then(|(ws_idx, pane_id)| {
+                            let ws = self.state.workspaces.get(ws_idx)?;
+                            let tab = ws.tabs.get(ws.find_tab_index_for_pane(pane_id)?)?;
+                            tab.foreground_cwd_for_pane(pane_id, &self.terminal_runtimes)
+                                .or_else(|| {
+                                    tab.cwd_for_pane(
+                                        pane_id,
+                                        &self.state.terminals,
+                                        &self.terminal_runtimes,
+                                    )
+                                })
+                        })
+                        .filter(|cwd| cwd.is_absolute());
+                    let Some(cwd) = cwd else {
+                        return encode_error(
+                            id,
+                            "path_unavailable",
+                            "pane working directory is unavailable",
+                        );
+                    };
+                    Some(cwd.join(relative).to_string_lossy().into_owned())
+                }
+                None => url,
+            }
+        } else {
+            url
         };
         encode_success(id, ResponseResult::PaneLinkActivated { url, handled })
     }
@@ -812,6 +846,133 @@ mod tests {
         Method, PluginSourceInfo, PluginSourceKind, Request, SuccessResponse,
     };
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[tokio::test]
+    async fn relative_file_links_resolve_against_the_clicked_pane_cwd() {
+        let cwd = std::env::current_dir().unwrap().join("other-project");
+        for (output, relative, col) in [
+            (
+                "temp/project-queue-20261030/dispatch.html",
+                "temp/project-queue-20261030/dispatch.html",
+                2,
+            ),
+            (
+                "图（temp/project-queue-20261030/dispatch.html），默认打开",
+                "temp/project-queue-20261030/dispatch.html",
+                5,
+            ),
+            ("`./temp/preview.html`", "./temp/preview.html", 3),
+            ("../preview.html", "../preview.html", 4),
+            (
+                "\x1b]8;;temp/中文 preview.html\x1b\\页面\x1b]8;;\x1b\\",
+                "temp/中文 preview.html",
+                0,
+            ),
+        ] {
+            let mut app = test_app();
+            app.state.workspaces = vec![crate::workspace::Workspace::test_new("relative-links")];
+            app.state.ensure_test_terminals();
+            app.state.active = Some(0);
+            let pane_id = app.state.workspaces[0].tabs[0].root_pane;
+            let public_id = app.public_pane_id(0, pane_id).unwrap();
+            let terminal_id = app.state.workspaces[0].tabs[0].panes[&pane_id]
+                .attached_terminal_id
+                .clone();
+            app.state.terminals.get_mut(&terminal_id).unwrap().cwd = cwd.clone();
+            let (runtime, mut rx) = crate::terminal::TerminalRuntime::test_with_channel(100, 5);
+            runtime.test_process_pty_bytes(output.as_bytes());
+            let revision = runtime.content_seq();
+            app.terminal_runtimes.insert(terminal_id.clone(), runtime);
+            let params = PaneLinkActivateParams {
+                pane_id: public_id,
+                viewport_row: 0,
+                col,
+                content_revision: Some(revision),
+                offset_from_bottom: Some(0),
+            };
+            // OSC 8 hover is resolved client-side from frame hyperlink IDs.
+            if !output.starts_with('\x1b') {
+                let response = app.handle_pane_link_resolve("hover".into(), params.clone());
+                let ResponseResult::PaneLinkResolved { regions } = response_result(&response)
+                else {
+                    panic!("link regions");
+                };
+                assert!(
+                    regions
+                        .iter()
+                        .any(|r| r.row == 0 && col >= r.start_col && col <= r.end_col),
+                    "must highlight relative path in {output}"
+                );
+            }
+            let response = app.handle_pane_link_activate("click".into(), params.clone());
+            let expected = cwd.join(relative).to_string_lossy().into_owned();
+            assert!(
+                matches!(response_result(&response), ResponseResult::PaneLinkActivated { url: Some(actual), handled: false } if actual == expected),
+                "must resolve {relative} against the clicked pane's cwd: {response}"
+            );
+            assert!(
+                rx.try_recv().is_err(),
+                "link lookup must not write to the PTY"
+            );
+            app.state.terminals.get_mut(&terminal_id).unwrap().cwd = std::path::PathBuf::new();
+            let response = app.handle_pane_link_activate("missing-cwd".into(), params);
+            let response: serde_json::Value = serde_json::from_str(&response).unwrap();
+            assert_eq!(response["error"]["code"], "path_unavailable");
+        }
+    }
+
+    #[tokio::test]
+    async fn pane_file_link_hover_and_activation_resolve_the_same_wrapped_target() {
+        let native = std::env::current_dir().unwrap().join("中文-preview.html");
+        let native = native.to_str().unwrap();
+        let uri_path = native.replace('\\', "/");
+        let uri = format!("file:///{}", uri_path.trim_start_matches('/'));
+        let encoded = uri.replace("preview", "my%20preview");
+        for (output, expected, col, row) in [
+            (format!("`{native}`"), native.to_owned(), 2, 0),
+            (uri.clone(), uri.clone(), 2, 1),
+            (encoded.clone(), encoded, 2, 1),
+        ] {
+            let mut app = test_app();
+            app.state.workspaces = vec![crate::workspace::Workspace::test_new("file-links")];
+            app.state.ensure_test_terminals();
+            app.state.active = Some(0);
+            let pane_id = app.state.workspaces[0].tabs[0].root_pane;
+            let public_id = app.public_pane_id(0, pane_id).unwrap();
+            let terminal_id = app.state.workspaces[0].tabs[0].panes[&pane_id]
+                .attached_terminal_id
+                .clone();
+            let (runtime, mut rx) = crate::terminal::TerminalRuntime::test_with_channel(40, 12);
+            runtime.test_process_pty_bytes(output.as_bytes());
+            let revision = runtime.content_seq();
+            app.terminal_runtimes.insert(terminal_id, runtime);
+            let params = PaneLinkActivateParams {
+                pane_id: public_id,
+                viewport_row: row,
+                col,
+                content_revision: Some(revision),
+                offset_from_bottom: Some(0),
+            };
+            let response = app.handle_pane_link_resolve("hover".into(), params.clone());
+            let ResponseResult::PaneLinkResolved { regions } = response_result(&response) else {
+                panic!("link regions");
+            };
+            assert!(
+                regions
+                    .iter()
+                    .any(|r| r.row == row && col >= r.start_col && col <= r.end_col),
+                "must highlight {output}"
+            );
+            let response = app.handle_pane_link_activate("click".into(), params);
+            assert!(
+                matches!(response_result(&response), ResponseResult::PaneLinkActivated { url: Some(actual), handled: false } if actual == expected)
+            );
+            assert!(
+                rx.try_recv().is_err(),
+                "resolving links must not write to the PTY"
+            );
+        }
+    }
 
     #[tokio::test]
     async fn pane_link_resolve_checks_staleness_without_side_effects() {

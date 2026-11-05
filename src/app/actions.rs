@@ -1045,13 +1045,64 @@ pub(super) fn url_from_link_target(target: crate::ghostty::LinkTarget) -> Option
     match target {
         crate::ghostty::LinkTarget::Uri(uri) => Some(uri),
         crate::ghostty::LinkTarget::Text { text, clicked_byte } => {
-            url_at_byte(&text, clicked_byte).map(str::to_owned)
+            let range = link_byte_range(&text, clicked_byte)?;
+            text.get(range).map(str::to_owned)
         }
     }
 }
 
 pub(crate) fn safe_web_url(url: &str) -> Option<&str> {
     (url.starts_with("http://") || url.starts_with("https://")).then_some(url)
+}
+
+pub(super) fn link_byte_range(text: &str, clicked_byte: usize) -> Option<std::ops::Range<usize>> {
+    if let Some(range) = url_byte_range(text, clicked_byte) {
+        return Some(range);
+    }
+    let clicked_idx = text.get(..clicked_byte)?.chars().count();
+    let cells = text_cells(text);
+    let clicked = cells.get(clicked_idx)?;
+    let separator = |ch: char| {
+        ch.is_whitespace()
+            || matches!(
+                ch,
+                '，' | '。'
+                    | '；'
+                    | '：'
+                    | '！'
+                    | '？'
+                    | '、'
+                    | '（'
+                    | '）'
+                    | '【'
+                    | '】'
+                    | '「'
+                    | '」'
+                    | '《'
+                    | '》'
+            )
+    };
+    if separator(clicked.ch) {
+        return None;
+    }
+    let mut start = clicked_idx;
+    while start > 0 && !separator(cells[start - 1].ch) {
+        start -= 1;
+    }
+    let mut end = clicked_idx;
+    while end + 1 < cells.len() && !separator(cells[end + 1].ch) {
+        end += 1;
+    }
+    while start <= end && is_leading_token_wrapper(cells[start].ch) {
+        start += 1;
+    }
+    let span = trim_url_edges(&cells, CellSpan { start, end })?;
+    if !span.contains(clicked_idx) {
+        return None;
+    }
+    let range = byte_index_for_cell(text, span.start)..byte_index_after_cell(text, span.end);
+    crate::local_links::path_target(text.get(range.clone())?)?;
+    Some(range)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1097,6 +1148,7 @@ pub(crate) fn word_bounds_at_column(row: &str, col: u16) -> Option<(u16, u16)> {
     Some(span.columns(&cells))
 }
 
+#[cfg(test)]
 fn url_at_byte(text: &str, clicked_byte: usize) -> Option<&str> {
     let range = url_byte_range(text, clicked_byte)?;
     text.get(range)

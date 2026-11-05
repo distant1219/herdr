@@ -27,6 +27,7 @@ mod frame_output;
 #[cfg(test)]
 mod frame_output_tests;
 mod handshake;
+mod host_metrics;
 mod image_files;
 mod input;
 mod loop_config;
@@ -674,6 +675,8 @@ async fn run_client_loop(
 
     // Main event loop.
     let mut client_timer = timer::ClientLoopTimer::new();
+    let mut host_metrics =
+        host_metrics::Monitor::start(state.shell.is_some() && state.attach_escape.is_none());
     let mut power_monitor = crate::platform::HostPowerMonitor::start(
         state.shell.is_some() && !is_remote_client && state.attach_escape.is_none(),
     );
@@ -811,6 +814,7 @@ async fn run_client_loop(
             event
         } else {
             tokio::select! {
+                metrics = host_metrics.recv() => ClientLoopEvent::HostMetrics(metrics),
                 ev = power_monitor.recv() => ClientLoopEvent::HostPower(ev),
                 _ = tokio::time::sleep_until(timer_deadline.into()) => ClientLoopEvent::Timer,
                 ev = stdin_rx.recv(), if stdin_open => match ev {
@@ -830,6 +834,7 @@ async fn run_client_loop(
         } else {
             tokio::select! {
                 biased;
+                metrics = host_metrics.recv() => ClientLoopEvent::HostMetrics(metrics),
                 ev = power_monitor.recv() => ClientLoopEvent::HostPower(ev),
                 _ = tokio::time::sleep_until(timer_deadline.into()) => ClientLoopEvent::Timer,
                 ev = supervisor_rx.recv() => ev.map(ClientLoopEvent::EndpointSupervisor).unwrap_or(ClientLoopEvent::Timer),
@@ -842,6 +847,25 @@ async fn run_client_loop(
         }
 
         match event {
+            ClientLoopEvent::HostMetrics(metrics) => {
+                if let Some(shell) = state.shell.as_mut() {
+                    let visible =
+                        shell.host_metrics_visible(state.reported_size.0, state.reported_size.1);
+                    if shell.set_host_metrics(metrics)
+                        && (visible
+                            || shell
+                                .host_metrics_visible(state.reported_size.0, state.reported_size.1))
+                        && pending_activation.is_none()
+                        && !state.presentation_frozen
+                    {
+                        if let Some(frame) =
+                            shell.compose(state.reported_size.0, state.reported_size.1)
+                        {
+                            state.present_frame(frame);
+                        }
+                    }
+                }
+            }
             ClientLoopEvent::HostPower(event) => {
                 if supervisors.host_power_event(event, now) {
                     write_stream.resume_health(now);

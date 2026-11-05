@@ -665,6 +665,11 @@ impl ClientShellState {
                 inner_rect,
                 fallback_events,
             } => {
+                let reveal = fallback_events.first().is_some_and(|event| {
+                    event
+                        .modifiers
+                        .contains(crossterm::event::KeyModifiers::SHIFT)
+                });
                 let completed_before_release = !fallback_events.iter().any(|event| {
                     event.kind
                         == crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Left)
@@ -701,6 +706,23 @@ impl ClientShellState {
                     }) if crate::app::actions::safe_web_url(&url).is_some() && replay.is_some() => {
                         self.url_click_consumes_until_up = completed_before_release;
                         (false, vec![ClientShellAction::OpenSafeWebUrl(url)])
+                    }
+                    Ok(crate::api::schema::ResponseResult::PaneLinkActivated {
+                        url: Some(url),
+                        handled: false,
+                    }) if replay.is_some() && crate::local_links::local_path(&url).is_some() => {
+                        self.url_click_consumes_until_up = completed_before_release;
+                        if !self.local_file_links_allowed() {
+                            self.set_endpoint_error(
+                                "Remote file links cannot be opened on this machine",
+                            );
+                            return (true, Vec::new());
+                        }
+                        let actions = crate::local_links::local_path(&url)
+                            .map(|path| ClientShellAction::OpenLocalPath { path, reveal })
+                            .into_iter()
+                            .collect();
+                        (false, actions)
                     }
                     Ok(crate::api::schema::ResponseResult::PaneLinkActivated { .. }) => {
                         (false, replay_action(replay))

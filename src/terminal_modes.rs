@@ -15,6 +15,13 @@ pub(crate) fn clear_host_mouse_reporting<W: Write>(writer: &mut W) -> io::Result
     writer.flush()
 }
 
+pub(crate) fn set_host_shift_capture<W: Write>(writer: &mut W, enabled: bool) -> io::Result<()> {
+    // XTSHIFTESCAPE lets terminals report Shift instead of consuming the click
+    // for native selection. Release the request when Herdr disables capture.
+    writer.write_all(if enabled { b"\x1b[>1s" } else { b"\x1b[>0s" })?;
+    writer.flush()
+}
+
 #[cfg(any(windows, test))]
 pub(crate) fn set_windows_mouse_reporting<W: Write>(
     writer: &mut W,
@@ -120,6 +127,14 @@ pub(crate) fn set_direct_host_keyboard_protocol<W: Write>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_shift_capture_is_requested_and_released() {
+        let mut output = Vec::new();
+        set_host_shift_capture(&mut output, true).unwrap();
+        set_host_shift_capture(&mut output, false).unwrap();
+        assert_eq!(output, b"\x1b[>1s\x1b[>0s");
+    }
 
     #[cfg(not(windows))]
     #[test]

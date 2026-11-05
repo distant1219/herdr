@@ -13,9 +13,28 @@ pub(crate) fn render_tab_bar(
     reveal_focused_tab: &mut bool,
     tab_drag_insert_index: Option<usize>,
     hits: &mut ShellHitMap,
+    host_metrics: Option<&crate::client::host_metrics::HostMetricsLabel>,
 ) {
     let palette = &config.palette;
     buffer.set_style(area, Style::default().bg(palette.panel_bg));
+    let area =
+        if let Some(metrics) = host_metrics.filter(|m| host_metrics_visible(snapshot, area, m)) {
+            let reserved = metrics.width.saturating_add(1);
+            put_text(
+                buffer,
+                area.right() - metrics.width,
+                area.y,
+                metrics.width,
+                &metrics.text,
+                Style::default().fg(palette.overlay1).bg(palette.panel_bg),
+            );
+            Rect {
+                width: area.width - reserved,
+                ..area
+            }
+        } else {
+            area
+        };
     let tabs = snapshot
         .tabs
         .iter()
@@ -232,6 +251,37 @@ pub(crate) fn tab_bar_status_width(snapshot: &ClientShellSnapshot) -> u16 {
         display_width(&snapshot.tab_bar_right_separator)
             .saturating_mul(separators.min(u16::MAX as usize) as u16),
     )
+}
+
+pub(in crate::client::shell) fn host_metrics_visible(
+    snapshot: &ClientShellSnapshot,
+    area: Rect,
+    metrics: &crate::client::host_metrics::HostMetricsLabel,
+) -> bool {
+    let existing =
+        tab_bar_status_area(snapshot, area).map_or(0, |status| status.width.saturating_add(1));
+    area.height > 0
+        && area
+            .width
+            .saturating_sub(existing)
+            .saturating_sub(metrics.width.saturating_add(1))
+            >= MIN_TAB_STRIP_WIDTH
+}
+
+pub(in crate::client::shell) fn tab_bar_content_width(
+    snapshot: &ClientShellSnapshot,
+    area: Rect,
+    metrics: Option<&crate::client::host_metrics::HostMetricsLabel>,
+) -> u16 {
+    let area = if let Some(metrics) = metrics.filter(|m| host_metrics_visible(snapshot, area, m)) {
+        Rect {
+            width: area.width - metrics.width - 1,
+            ..area
+        }
+    } else {
+        area
+    };
+    tab_bar_content_area(snapshot, area).width
 }
 
 fn tab_bar_status_area(snapshot: &ClientShellSnapshot, area: Rect) -> Option<Rect> {

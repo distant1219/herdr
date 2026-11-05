@@ -6,6 +6,7 @@ use crate::protocol::{
 };
 use crossterm::event::MouseEvent;
 mod text_editing;
+mod workspace_tree;
 
 pub(super) fn snapshot() -> ClientShellSnapshot {
     ClientShellSnapshot {
@@ -253,6 +254,7 @@ mod copy;
 mod endpoint_requests;
 mod endpoints;
 mod graphics;
+mod host_metrics;
 mod input_conformance;
 #[path = "input.rs"]
 mod input_domain;
