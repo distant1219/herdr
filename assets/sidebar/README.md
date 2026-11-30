@@ -6,6 +6,6 @@ Claude and Codex PNGs are unmodified assets from [Lobe Icons](https://github.com
 - `codex-dark.png`: `packages/static-png/dark/codex.png`
 - `codex-light.png`: `packages/static-png/light/codex.png`
 
-Their MIT license is preserved in `LICENSE-lobe-icons`. Brand marks remain the property of their respective owners. `folder.png` is an original Herdr outline drawing under the project license.
+Their MIT license is preserved in `LICENSE-lobe-icons`. Brand marks remain the property of their respective owners. `folder.png` is an original Herdr folder icon under the project license.
 
 Assets are embedded at build time; the sidebar does not fetch images at runtime.
